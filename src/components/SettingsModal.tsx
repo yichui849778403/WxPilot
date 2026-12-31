@@ -1,22 +1,48 @@
 import React, { useEffect, useState } from "react";
-import { X } from "lucide-react";
+import { X, RefreshCw, Copy, Check, ShieldAlert } from "lucide-react";
 import type { AppConfig } from "../types";
 
 interface SettingsModalProps {
   open: boolean;
   config: AppConfig;
   mcpRunning: boolean;
+  lanIps: string[];
+  onGenerateToken: () => Promise<string>;
   onSave: (next: AppConfig) => void;
   onClose: () => void;
+}
+
+type BindMode = "local" | "lan" | "custom";
+
+function detectMode(host: string): BindMode {
+  const h = host.trim();
+  if (h === "127.0.0.1" || h === "::1") return "local";
+  if (h === "0.0.0.0" || h === "::") return "lan";
+  return "custom";
+}
+
+function isLoopbackString(host: string): boolean {
+  const h = host.trim();
+  return h === "127.0.0.1" || h === "::1" || h.startsWith("127.");
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
   config,
   mcpRunning,
+  lanIps,
+  onGenerateToken,
   onSave,
   onClose,
 }) => {
+  const [bindMode, setBindMode] = useState<BindMode>(() => detectMode(config.mcp_bind_host));
+  const [customHost, setCustomHost] = useState(
+    detectMode(config.mcp_bind_host) === "custom"
+      ? config.mcp_bind_host
+      : lanIps[0] ?? ""
+  );
+  const [authToken, setAuthToken] = useState(config.mcp_auth_token);
+  const [copiedToken, setCopiedToken] = useState(false);
   const [mcpPort, setMcpPort] = useState(String(config.mcp_port));
   const [relayPort, setRelayPort] = useState(String(config.relay_port));
   const [restoreCursor, setRestoreCursor] = useState(config.restore_cursor);
@@ -26,6 +52,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   useEffect(() => {
     if (open) {
+      const m = detectMode(config.mcp_bind_host);
+      setBindMode(m);
+      setCustomHost(m === "custom" ? config.mcp_bind_host : lanIps[0] ?? "");
+      setAuthToken(config.mcp_auth_token);
+      setCopiedToken(false);
       setMcpPort(String(config.mcp_port));
       setRelayPort(String(config.relay_port));
       setRestoreCursor(config.restore_cursor);
@@ -33,7 +64,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setAutoStartMcp(config.auto_start_mcp);
       setError(null);
     }
-  }, [open, config]);
+  }, [open, config, lanIps]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -45,10 +76,71 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   if (!open) return null;
 
+  const effectiveBindHost =
+    bindMode === "local"
+      ? "127.0.0.1"
+      : bindMode === "lan"
+        ? "0.0.0.0"
+        : customHost.trim();
+
+  const needsToken = effectiveBindHost !== "" && !isLoopbackString(effectiveBindHost);
+
+  const ensureToken = async () => {
+    if (!authToken.trim()) {
+      try {
+        const tok = await onGenerateToken();
+        setAuthToken(tok);
+      } catch {
+        // Backend will still auto-generate on save
+      }
+    }
+  };
+
+  const handleSelectMode = (next: BindMode) => {
+    setBindMode(next);
+    setError(null);
+    if (next === "custom" && !customHost.trim() && lanIps.length > 0) {
+      setCustomHost(lanIps[0]);
+    }
+    if (next !== "local") {
+      void ensureToken();
+    }
+  };
+
+  const handleRegenerateToken = async () => {
+    try {
+      const tok = await onGenerateToken();
+      setAuthToken(tok);
+      setCopiedToken(false);
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  const handleCopyToken = async () => {
+    if (!authToken.trim()) return;
+    try {
+      await navigator.clipboard.writeText(authToken.trim());
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = authToken.trim();
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    }
+    setCopiedToken(true);
+    setTimeout(() => setCopiedToken(false), 1500);
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const mp = Number(mcpPort);
     const rp = Number(relayPort);
+    if (!effectiveBindHost) {
+      setError("请输入有效的网卡 IP 地址");
+      return;
+    }
     if (!Number.isInteger(mp) || mp < 1024 || mp > 65535) {
       setError("MCP 端口需为 1024–65535 之间的整数");
       return;
@@ -57,9 +149,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setError("Relay 体检端口需为 1–65535 之间的整数");
       return;
     }
+    const cleanTok = authToken.trim();
+    if (needsToken && cleanTok.length > 0) {
+      if (cleanTok.length < 8 || cleanTok.length > 128) {
+        setError("局域网访问 Token 长度需在 8–128 个字符之间");
+        return;
+      }
+      if (!/^[A-Za-z0-9._-]+$/.test(cleanTok)) {
+        setError("Token 仅支持字母、数字及 - _ .");
+        return;
+      }
+    }
+
     onSave({
       ...config,
+      mcp_bind_host: effectiveBindHost,
       mcp_port: mp,
+      mcp_auth_token: cleanTok,
       relay_port: rp,
       restore_cursor: restoreCursor,
       show_all_windows: showAllWindows,
@@ -68,13 +174,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     onClose();
   };
 
+  const listenChanged =
+    Number(mcpPort) !== config.mcp_port || effectiveBindHost !== config.mcp_bind_host;
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[1px]"
       onMouseDown={onClose}
     >
       <div
-        className="w-full max-w-md rounded-xl border border-zinc-200 bg-white p-4 shadow-2xl dark:border-zinc-700 dark:bg-zinc-900"
+        className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-xl border border-zinc-200 bg-white p-4 shadow-2xl dark:border-zinc-700 dark:bg-zinc-900"
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
@@ -91,6 +200,112 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="mt-3.5 space-y-3.5 text-xs">
+          {/* Bind host selector */}
+          <div className="space-y-2">
+            <span className="block text-zinc-600 dark:text-zinc-300">
+              MCP 监听范围
+            </span>
+            <div className="grid grid-cols-3 gap-1 rounded-lg bg-zinc-100 p-1 dark:bg-zinc-800">
+              {(
+                [
+                  ["local", "仅本机 (127.0.0.1)"],
+                  ["lan", "局域网 (0.0.0.0)"],
+                  ["custom", "指定网卡 IP"],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => handleSelectMode(key)}
+                  className={`rounded-md px-1.5 py-1.5 text-[11px] font-medium transition ${
+                    bindMode === key
+                      ? "bg-white text-zinc-900 shadow-xs dark:bg-zinc-700 dark:text-white"
+                      : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {bindMode === "custom" && (
+              <div className="space-y-1.5">
+                <input
+                  type="text"
+                  value={customHost}
+                  onChange={(e) => setCustomHost(e.target.value)}
+                  placeholder="例如 192.168.1.25 或 Tailscale IP"
+                  className="h-8 w-full rounded-md border border-zinc-200 bg-zinc-50 px-2.5 font-mono text-zinc-900 outline-none focus:border-violet-500 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
+                />
+                {lanIps.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span className="text-[11px] text-zinc-400">本机网卡：</span>
+                    {lanIps.map((ip) => (
+                      <button
+                        key={ip}
+                        type="button"
+                        onClick={() => setCustomHost(ip)}
+                        className={`rounded border px-1.5 py-0.5 font-mono text-[11px] transition ${
+                          customHost.trim() === ip
+                            ? "border-violet-500 bg-violet-500/15 text-violet-700 dark:text-violet-300"
+                            : "border-zinc-200 bg-zinc-50 text-zinc-600 hover:border-zinc-300 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
+                        }`}
+                      >
+                        {ip}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {needsToken && (
+              <div className="space-y-2 rounded-lg border border-amber-500/35 bg-amber-500/5 p-2.5">
+                <div className="flex items-center gap-1.5 font-medium text-amber-700 dark:text-amber-300">
+                  <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+                  <span>局域网访问 Token（强制启用）</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={authToken}
+                    onChange={(e) => setAuthToken(e.target.value)}
+                    placeholder="保存时自动生成 32 位随机 Token"
+                    className="h-8 min-w-0 flex-1 rounded-md border border-zinc-200 bg-white px-2 font-mono text-[11px] text-zinc-900 outline-none focus:border-violet-500 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleCopyToken}
+                    title="复制 Token"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
+                  >
+                    {copiedToken ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-500" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRegenerateToken}
+                    title="重新生成随机 Token（保存后立即生效）"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                <p className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+                  远程 Agent 在 URL 附带{" "}
+                  <code className="rounded bg-zinc-200/70 px-1 font-mono dark:bg-zinc-800">
+                    ?token=...
+                  </code>
+                  （亦支持 <code className="font-mono">Authorization: Bearer</code>
+                  ）即可鉴权；切回仅本机后无需携带 Token。
+                </p>
+              </div>
+            )}
+          </div>
+
           <div className="grid grid-cols-2 gap-3">
             <label className="block">
               <span className="text-zinc-600 dark:text-zinc-300">MCP 监听端口</span>
@@ -117,9 +332,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </label>
           </div>
 
-          {mcpRunning && Number(mcpPort) !== config.mcp_port && (
+          {mcpRunning && listenChanged && (
             <p className="text-[11px] text-amber-600 dark:text-amber-400">
-              MCP 服务正在运行，修改端口后需重新启动 MCP 开关才会生效。
+              MCP 服务正在运行，修改监听地址或端口后需重新开关顶部 MCP 才会生效。
             </p>
           )}
 
@@ -129,7 +344,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 启动时自动开启 MCP（保持只读）
               </div>
               <div className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
-                默认关闭（零后台监听）；开启后每次启动自动监听 127.0.0.1 端口，仍保持只读安全状态。
+                默认关闭（零后台监听）；开启后按当前监听地址与端口自动启动，仍保持只读安全状态。
               </div>
             </div>
             <input

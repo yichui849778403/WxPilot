@@ -26,10 +26,14 @@ const DEFAULT_STATUS: RuntimeStatus = {
   emergency_stopped: false,
   active_hotkey: "F9",
   mcp_running: false,
+  mcp_bind_host: "127.0.0.1",
   mcp_port: 18084,
+  mcp_auth_required: false,
   last_snapshot_at: null,
   config: {
+    mcp_bind_host: "127.0.0.1",
     mcp_port: 18084,
+    mcp_auth_token: "",
     relay_port: 8083,
     restore_cursor: true,
     show_all_windows: false,
@@ -55,6 +59,7 @@ export const App: React.FC = () => {
 
   const [mcpModalOpen, setMcpModalOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [lanIps, setLanIps] = useState<string[]>([]);
   const [toast, setToast] = useState<{ text: string; kind: "info" | "error" } | null>(null);
 
   // Resizable split pane (left percentage, default 52%)
@@ -115,6 +120,15 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  const refreshLanIps = useCallback(async () => {
+    try {
+      const ips = await api.getLanIps();
+      setLanIps(ips);
+    } catch {
+      // Non-fatal
+    }
+  }, []);
+
   // Initial load + Tauri realtime event subscriptions
   useEffect(() => {
     let mounted = true;
@@ -134,6 +148,7 @@ export const App: React.FC = () => {
         setAuditEntries(log);
         await refreshWindows(st.config.show_all_windows);
         refreshRelay();
+        refreshLanIps();
       } catch (err) {
         if (mounted) showToast(`初始化失败: ${String(err)}`, "error");
       }
@@ -165,7 +180,7 @@ export const App: React.FC = () => {
       mounted = false;
       unsubs.forEach((p) => p.then((fn) => fn()));
     };
-  }, [refreshRelay, refreshWindows, showToast]);
+  }, [refreshLanIps, refreshRelay, refreshWindows, showToast]);
 
   // Split-pane drag listeners
   useEffect(() => {
@@ -226,7 +241,11 @@ export const App: React.FC = () => {
       } else {
         const st = await api.startMcp();
         setStatus(st);
-        showToast(`MCP 服务已监听 127.0.0.1:${st.mcp_port}`);
+        showToast(
+          st.mcp_auth_required
+            ? `MCP 已监听 ${st.mcp_bind_host}:${st.mcp_port}（局域网 Token 鉴权已启用）`
+            : `MCP 服务已监听 ${st.mcp_bind_host}:${st.mcp_port}`
+        );
       }
     } catch (err) {
       showToast(String(err), "error");
@@ -303,9 +322,16 @@ export const App: React.FC = () => {
     try {
       const showAllChanged = next.show_all_windows !== status.config.show_all_windows;
       const relayPortChanged = next.relay_port !== status.config.relay_port;
+      const listenChanged =
+        next.mcp_bind_host !== status.config.mcp_bind_host ||
+        next.mcp_port !== status.config.mcp_port;
       const st = await api.updateConfig(next);
       setStatus(st);
-      showToast("配置已保存");
+      if (st.mcp_running && listenChanged) {
+        showToast("配置已保存，请重新开关顶部 MCP 使新监听地址/端口生效");
+      } else {
+        showToast("配置已保存");
+      }
       if (showAllChanged) {
         refreshWindows(next.show_all_windows);
       }
@@ -350,13 +376,19 @@ export const App: React.FC = () => {
         onRefreshWindows={() => refreshWindows(status.config.show_all_windows)}
         onToggleLock={handleToggleLock}
         onToggleMcp={handleToggleMcp}
-        onOpenMcpConfig={() => setMcpModalOpen(true)}
+        onOpenMcpConfig={() => {
+          void refreshLanIps();
+          setMcpModalOpen(true);
+        }}
         onToggleControl={handleToggleControl}
         onTriggerEmergency={handleTriggerEmergency}
         onClearEmergency={handleClearEmergency}
         onCheckRelay={refreshRelay}
         onCycleTheme={handleCycleTheme}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSettings={() => {
+          void refreshLanIps();
+          setSettingsOpen(true);
+        }}
       />
 
       {/* Prominent emergency strip when tripped */}
@@ -419,8 +451,21 @@ export const App: React.FC = () => {
       {/* Modals */}
       <McpConfigModal
         open={mcpModalOpen}
+        bindHost={status.mcp_bind_host}
         port={status.mcp_port}
         running={status.mcp_running}
+        authRequired={status.mcp_auth_required}
+        authToken={status.config.mcp_auth_token}
+        lanIps={lanIps}
+        configPendingRestart={
+          status.mcp_running &&
+          (status.mcp_bind_host !== status.config.mcp_bind_host ||
+            status.mcp_port !== status.config.mcp_port)
+        }
+        onOpenSettings={() => {
+          void refreshLanIps();
+          setSettingsOpen(true);
+        }}
         onClose={() => setMcpModalOpen(false)}
       />
 
@@ -428,6 +473,8 @@ export const App: React.FC = () => {
         open={settingsOpen}
         config={status.config}
         mcpRunning={status.mcp_running}
+        lanIps={lanIps}
+        onGenerateToken={() => api.generateToken()}
         onSave={handleSaveConfig}
         onClose={() => setSettingsOpen(false)}
       />

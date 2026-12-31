@@ -187,8 +187,12 @@ export const TopBar: React.FC<TopBarProps> = ({
             }`}
             title={
               status.mcp_running
-                ? "点击停止本地 MCP 服务"
-                : "点击启动本地 MCP 服务（仅监听 127.0.0.1）"
+                ? status.mcp_auth_required
+                  ? `MCP 局域网监听中 (${status.mcp_bind_host}:${status.mcp_port}，已启用 Token 鉴权)，点击停止`
+                  : `MCP 本地运行中 (${status.mcp_bind_host}:${status.mcp_port})，点击停止`
+                : status.mcp_auth_required
+                  ? `点击启动 MCP 服务（局域网监听 ${status.mcp_bind_host}:${status.mcp_port}，已启用 Token 鉴权）`
+                  : `点击启动本地 MCP 服务（${status.mcp_bind_host}:${status.mcp_port}）`
             }
           >
             <span
@@ -200,8 +204,13 @@ export const TopBar: React.FC<TopBarProps> = ({
             />
             <span>{status.mcp_running ? "MCP 运行中" : "启动 MCP"}</span>
             <span className="font-mono text-[11px] opacity-75">
-              127.0.0.1:{status.mcp_port}
+              {status.mcp_bind_host}:{status.mcp_port}
             </span>
+            {status.mcp_auth_required && (
+              <span className="rounded bg-amber-500/20 px-1 py-0.5 text-[10px] font-semibold leading-none text-amber-700 dark:text-amber-300">
+                LAN
+              </span>
+            )}
           </button>
 
           <button

@@ -1,5 +1,7 @@
 export interface AppConfig {
+  mcp_bind_host: string;
   mcp_port: number;
+  mcp_auth_token: string;
   relay_port: number;
   restore_cursor: boolean;
   show_all_windows: boolean;
@@ -84,7 +86,9 @@ export interface RuntimeStatus {
   emergency_stopped: boolean;
   active_hotkey: string;
   mcp_running: boolean;
+  mcp_bind_host: string;
   mcp_port: number;
+  mcp_auth_required: boolean;
   last_snapshot_at: string | null;
   config: AppConfig;
 }

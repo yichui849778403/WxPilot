@@ -1,18 +1,18 @@
 use crate::capture::{capture_raw_bgra_only, capture_window_client, compute_screen_diff};
+use crate::config::{generate_auth_token, parse_bind_ip, save_config};
 use crate::input::{
     check_control_gate, click_client_phys, input_text_stealth, resolve_client_phys,
     scroll_client_phys, send_named_key,
 };
 use crate::ocr::{find_ocr_target, run_ocr_on_bgra};
 use crate::state::{AppState, ClickMarker, SnapshotData};
-use axum::extract::{Query, State};
+use axum::extract::{ConnectInfo, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::Local;
-use futures_util::stream::Stream;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -36,6 +36,28 @@ pub struct McpContext {
     pub app: Arc<AppState>,
     pub sse_sessions: Arc<RwLock<HashMap<String, mpsc::Sender<String>>>>,
     pub action_lock: Arc<AsyncMutex<()>>,
+    pub auth_required: bool,
+    pub bind_host: String,
+    pub bind_port: u16,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct TokenQuery {
+    token: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SseMessageQuery {
+    #[serde(rename = "sessionId")]
+    session_id: String,
+    token: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum AuthSource {
+    NotRequired,
+    Query(String),
+    BearerHeader,
 }
 
 #[derive(Debug, Deserialize)]
@@ -48,12 +70,6 @@ struct JsonRpcRequest {
     params: Value,
 }
 
-#[derive(Debug, Deserialize)]
-struct SseMessageQuery {
-    #[serde(rename = "sessionId")]
-    session_id: String,
-}
-
 #[derive(Debug, Serialize)]
 struct ToolExecution {
     content: Vec<Value>,
@@ -61,11 +77,19 @@ struct ToolExecution {
     is_error: bool,
 }
 
-pub fn build_mcp_router(app: Arc<AppState>) -> Router {
+pub fn build_mcp_router(
+    app: Arc<AppState>,
+    auth_required: bool,
+    bind_host: String,
+    bind_port: u16,
+) -> Router {
     let ctx = McpContext {
         app,
         sse_sessions: Arc::new(RwLock::new(HashMap::new())),
         action_lock: Arc::new(AsyncMutex::new(())),
+        auth_required,
+        bind_host,
+        bind_port,
     };
 
     Router::new()
@@ -76,32 +100,137 @@ pub fn build_mcp_router(app: Arc<AppState>) -> Router {
         .with_state(ctx)
 }
 
-/// Start MCP server on 127.0.0.1:<port> (Streamable HTTP + Legacy SSE).
-pub async fn start_mcp_server(app: Arc<AppState>) -> Result<u16, String> {
-    if app.mcp_running.load(Ordering::SeqCst) {
-        return Ok(app.config.read().mcp_port);
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn extract_bearer_token(headers: &HeaderMap) -> Option<&str> {
+    let raw = headers.get("authorization")?.to_str().ok()?.trim();
+    if raw.len() > 7 && raw[..7].eq_ignore_ascii_case("bearer ") {
+        let tok = raw[7..].trim();
+        if !tok.is_empty() {
+            return Some(tok);
+        }
+    }
+    None
+}
+
+fn verify_request_auth(
+    ctx: &McpContext,
+    headers: &HeaderMap,
+    query_token: Option<&str>,
+    peer: SocketAddr,
+    endpoint: &str,
+    log_failure: bool,
+) -> Result<AuthSource, Response> {
+    if !ctx.auth_required {
+        return Ok(AuthSource::NotRequired);
     }
 
-    let port = app.config.read().mcp_port;
-    let addr: SocketAddr = ([127, 0, 0, 1], port).into();
+    let expected = ctx.app.config.read().mcp_auth_token.trim().to_string();
+    if !expected.is_empty() {
+        if let Some(qtok) = query_token.map(str::trim).filter(|s| !s.is_empty()) {
+            if constant_time_eq(qtok.as_bytes(), expected.as_bytes()) {
+                return Ok(AuthSource::Query(qtok.to_string()));
+            }
+        }
+        if let Some(htok) = extract_bearer_token(headers) {
+            if constant_time_eq(htok.as_bytes(), expected.as_bytes()) {
+                return Ok(AuthSource::BearerHeader);
+            }
+        }
+    }
+
+    if log_failure {
+        let peer_ip = peer.ip().to_string();
+        ctx.app.push_audit(
+            "BLOCKED",
+            format!("未授权访问 {endpoint}"),
+            format!("来源 IP: {peer_ip}"),
+            None,
+            None,
+            None,
+            None,
+            0,
+            false,
+            Some("局域网模式 Token 缺失或无效，已拒绝请求 (401)".to_string()),
+        );
+    }
+
+    Err((
+        StatusCode::UNAUTHORIZED,
+        Json(json!({
+            "error": "未授权：局域网监听模式下请在 URL 附加 ?token=<token> 或在请求头携带 Authorization: Bearer <token>"
+        })),
+    )
+        .into_response())
+}
+
+/// Start MCP server on configured bind_host:port (Streamable HTTP + Legacy SSE).
+/// Non-loopback bind hosts automatically enforce token authentication.
+pub async fn start_mcp_server(app: Arc<AppState>) -> Result<u16, String> {
+    if app.mcp_running.load(Ordering::SeqCst) {
+        return Ok(app
+            .mcp_active_bind
+            .read()
+            .as_ref()
+            .map(|(_, p, _)| *p)
+            .unwrap_or_else(|| app.config.read().mcp_port));
+    }
+
+    let (bind_host, bind_ip, port, auth_required) = {
+        let mut cfg = app.config.write();
+        let ip = parse_bind_ip(&cfg.mcp_bind_host)?;
+        let normalized_host = ip.to_string();
+        let auth_req = !ip.is_loopback();
+        let mut changed = false;
+
+        if cfg.mcp_bind_host != normalized_host {
+            cfg.mcp_bind_host = normalized_host.clone();
+            changed = true;
+        }
+        if auth_req && cfg.mcp_auth_token.trim().is_empty() {
+            cfg.mcp_auth_token = generate_auth_token();
+            changed = true;
+        }
+        if changed {
+            let _ = save_config(&cfg);
+        }
+        (normalized_host, ip, cfg.mcp_port, auth_req)
+    };
+
+    let addr = SocketAddr::new(bind_ip, port);
     let listener = TcpListener::bind(addr)
         .await
-        .map_err(|e| format!("无法绑定 127.0.0.1:{port}（端口可能被占用）: {e}"))?;
+        .map_err(|e| format!("无法绑定 {bind_host}:{port}（端口可能被占用或该地址不可用）: {e}"))?;
 
     let (tx, rx) = oneshot::channel::<()>();
     *app.mcp_shutdown.lock() = Some(tx);
+    *app.mcp_active_bind.write() = Some((bind_host.clone(), port, auth_required));
     app.mcp_running.store(true, Ordering::SeqCst);
     app.emit_state();
 
-    let router = build_mcp_router(app.clone());
+    let router = build_mcp_router(app.clone(), auth_required, bind_host, port);
     let app_for_task = app.clone();
 
     tokio::spawn(async move {
-        let server = axum::serve(listener, router).with_graceful_shutdown(async {
+        let server = axum::serve(
+            listener,
+            router.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .with_graceful_shutdown(async {
             let _ = rx.await;
         });
         let _ = server.await;
         app_for_task.mcp_running.store(false, Ordering::SeqCst);
+        *app_for_task.mcp_active_bind.write() = None;
         *app_for_task.mcp_shutdown.lock() = None;
         app_for_task.emit_state();
     });
@@ -114,28 +243,82 @@ pub fn stop_mcp_server(app: &AppState) {
         let _ = tx.send(());
     }
     app.mcp_running.store(false, Ordering::SeqCst);
+    *app.mcp_active_bind.write() = None;
     app.emit_state();
 }
 
-async fn handle_health(State(ctx): State<McpContext>) -> Json<Value> {
+async fn handle_health(
+    State(ctx): State<McpContext>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Query(query): Query<TokenQuery>,
+) -> Json<Value> {
+    let authorized = verify_request_auth(
+        &ctx,
+        &headers,
+        query.token.as_deref(),
+        peer,
+        "/health",
+        false,
+    )
+    .is_ok();
+
+    if ctx.auth_required && !authorized {
+        return Json(json!({
+            "ok": true,
+            "service": "WxPilot",
+            "auth_required": true
+        }));
+    }
+
     Json(json!({
         "ok": true,
         "service": "WxPilot",
-        "mcp_port": ctx.app.config.read().mcp_port,
+        "mcp_bind_host": ctx.bind_host,
+        "mcp_port": ctx.bind_port,
+        "auth_required": ctx.auth_required,
         "allow_control": ctx.app.is_control_allowed(),
         "emergency_stopped": ctx.app.is_emergency_stopped()
     }))
 }
 
-async fn handle_mcp_delete() -> StatusCode {
-    StatusCode::OK
+async fn handle_mcp_delete(
+    State(ctx): State<McpContext>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Query(query): Query<TokenQuery>,
+) -> Response {
+    if let Err(resp) = verify_request_auth(
+        &ctx,
+        &headers,
+        query.token.as_deref(),
+        peer,
+        "DELETE /mcp",
+        true,
+    ) {
+        return resp;
+    }
+    StatusCode::OK.into_response()
 }
 
 async fn handle_streamable_http(
     State(ctx): State<McpContext>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
+    Query(query): Query<TokenQuery>,
     Json(payload): Json<Value>,
 ) -> Response {
+    if let Err(resp) = verify_request_auth(
+        &ctx,
+        &headers,
+        query.token.as_deref(),
+        peer,
+        "POST /mcp",
+        true,
+    ) {
+        return resp;
+    }
+
     let incoming_session = headers
         .get("mcp-session-id")
         .and_then(|v| v.to_str().ok())
@@ -191,34 +374,65 @@ async fn handle_streamable_http(
 
 async fn handle_legacy_sse(
     State(ctx): State<McpContext>,
-) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Query(query): Query<TokenQuery>,
+) -> Response {
+    let auth_src = match verify_request_auth(
+        &ctx,
+        &headers,
+        query.token.as_deref(),
+        peer,
+        "GET /sse",
+        true,
+    ) {
+        Ok(src) => src,
+        Err(resp) => return resp,
+    };
+
     let session_id = Uuid::new_v4().to_string();
     let (tx, rx) = mpsc::channel::<String>(64);
     ctx.sse_sessions.write().insert(session_id.clone(), tx);
 
+    let endpoint_uri = match auth_src {
+        AuthSource::Query(tok) => format!("/messages?sessionId={session_id}&token={tok}"),
+        _ => format!("/messages?sessionId={session_id}"),
+    };
+
     let endpoint_event = futures_util::stream::once(async move {
-        Ok::<Event, Infallible>(
-            Event::default()
-                .event("endpoint")
-                .data(format!("/messages?sessionId={session_id}")),
-        )
+        Ok::<Event, Infallible>(Event::default().event("endpoint").data(endpoint_uri))
     });
 
     let msg_stream = ReceiverStream::new(rx)
         .map(|data| Ok::<Event, Infallible>(Event::default().event("message").data(data)));
 
-    Sse::new(endpoint_event.chain(msg_stream)).keep_alive(
-        KeepAlive::new()
-            .interval(Duration::from_secs(15))
-            .text("ping"),
-    )
+    Sse::new(endpoint_event.chain(msg_stream))
+        .keep_alive(
+            KeepAlive::new()
+                .interval(Duration::from_secs(15))
+                .text("ping"),
+        )
+        .into_response()
 }
 
 async fn handle_legacy_messages(
     State(ctx): State<McpContext>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     Query(query): Query<SseMessageQuery>,
     Json(payload): Json<Value>,
 ) -> Response {
+    if let Err(resp) = verify_request_auth(
+        &ctx,
+        &headers,
+        query.token.as_deref(),
+        peer,
+        "POST /messages",
+        true,
+    ) {
+        return resp;
+    }
+
     let sender = ctx.sse_sessions.read().get(&query.session_id).cloned();
     let Some(tx) = sender else {
         return (
@@ -1255,22 +1469,52 @@ mod tests {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
     use tokio::net::TcpStream;
 
-    async fn spawn_test_server() -> (SocketAddr, Arc<AppState>) {
-        let app = Arc::new(AppState::with_config(AppConfig::default()));
-        let router = build_mcp_router(app.clone());
+    async fn spawn_test_server_with_auth(
+        auth_required: bool,
+        token: &str,
+    ) -> (SocketAddr, Arc<AppState>) {
+        let mut cfg = AppConfig::default();
+        if auth_required {
+            cfg.mcp_bind_host = "0.0.0.0".to_string();
+            cfg.mcp_auth_token = token.to_string();
+        }
+        let app = Arc::new(AppState::with_config(cfg));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
+        let router = build_mcp_router(
+            app.clone(),
+            auth_required,
+            if auth_required {
+                "0.0.0.0".to_string()
+            } else {
+                "127.0.0.1".to_string()
+            },
+            addr.port(),
+        );
         tokio::spawn(async move {
-            let _ = axum::serve(listener, router).await;
+            let _ = axum::serve(
+                listener,
+                router.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await;
         });
         (addr, app)
     }
 
-    async fn http_post_json(addr: SocketAddr, path: &str, body: &Value) -> (u16, String) {
+    async fn spawn_test_server() -> (SocketAddr, Arc<AppState>) {
+        spawn_test_server_with_auth(false, "").await
+    }
+
+    async fn http_post_json_with_headers(
+        addr: SocketAddr,
+        path: &str,
+        extra_headers: &str,
+        body: &Value,
+    ) -> (u16, String) {
         let mut stream = TcpStream::connect(addr).await.unwrap();
         let payload = body.to_string();
         let req = format!(
-            "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n{extra_headers}Content-Length: {}\r\nConnection: close\r\n\r\n{}",
             payload.len(),
             payload
         );
@@ -1285,6 +1529,101 @@ mod tests {
             .and_then(|s| s.parse::<u16>().ok())
             .unwrap_or(0);
         (status, body_part.to_string())
+    }
+
+    async fn http_post_json(addr: SocketAddr, path: &str, body: &Value) -> (u16, String) {
+        http_post_json_with_headers(addr, path, "", body).await
+    }
+
+    #[tokio::test]
+    async fn lan_mode_enforces_token_via_query_and_bearer_and_sse() {
+        let secret = "0123456789abcdef0123456789abcdef";
+        let (addr, app) = spawn_test_server_with_auth(true, secret).await;
+        let init_req = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}});
+
+        // 1. Missing token -> 401 + BLOCKED audit entry
+        let (status, _) = http_post_json(addr, "/mcp", &init_req).await;
+        assert_eq!(status, 401);
+        assert!(app
+            .audit_log
+            .read()
+            .front()
+            .map(|e| e.action == "BLOCKED" && e.purpose.contains("127.0.0.1"))
+            .unwrap_or(false));
+
+        // 2. Wrong token -> 401
+        let (status, _) = http_post_json(addr, "/mcp?token=wrongtoken12345", &init_req).await;
+        assert_eq!(status, 401);
+
+        // 3. Valid ?token= query param -> 200
+        let (status, body) =
+            http_post_json(addr, &format!("/mcp?token={secret}"), &init_req).await;
+        assert_eq!(status, 200);
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["result"]["serverInfo"]["name"], "wxpilot");
+
+        // 4. Valid Authorization: Bearer header -> 200
+        let (status, _) = http_post_json_with_headers(
+            addr,
+            "/mcp",
+            &format!("Authorization: Bearer {secret}\r\n"),
+            &init_req,
+        )
+        .await;
+        assert_eq!(status, 200);
+
+        // 5. Legacy SSE without token -> 401
+        let mut bad_sse = TcpStream::connect(addr).await.unwrap();
+        bad_sse
+            .write_all(b"GET /sse HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        let mut raw = String::new();
+        bad_sse.read_to_string(&mut raw).await.unwrap();
+        assert!(raw.starts_with("HTTP/1.1 401"));
+
+        // 6. Legacy SSE with ?token= returns endpoint URL with &token= and completes roundtrip
+        let mut sse_stream = TcpStream::connect(addr).await.unwrap();
+        sse_stream
+            .write_all(
+                format!(
+                    "GET /sse?token={secret} HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+
+        let mut reader = BufReader::new(sse_stream);
+        let mut endpoint_path = String::new();
+        let mut line = String::new();
+        for _ in 0..30 {
+            line.clear();
+            let n = reader.read_line(&mut line).await.unwrap();
+            if n == 0 {
+                break;
+            }
+            if let Some(rest) = line.strip_prefix("data: ") {
+                if rest.trim().starts_with("/messages?sessionId=") {
+                    endpoint_path = rest.trim().to_string();
+                    break;
+                }
+            }
+        }
+        assert!(endpoint_path.contains(&format!("&token={secret}")));
+
+        let (status, _) = http_post_json(
+            addr,
+            &endpoint_path,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 77,
+                "method": "tools/call",
+                "params": { "name": "wxapp_status", "arguments": {} }
+            }),
+        )
+        .await;
+        assert_eq!(status, 202);
     }
 
     #[tokio::test]

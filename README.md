@@ -28,8 +28,9 @@
 
 ## 内置 MCP 服务
 
-- 仅绑定本机 `127.0.0.1`（默认端口 `18084`），应用启动时默认不开启监听（可在设置中按需勾选「启动时自动开启 MCP（保持只读）」）。
-- 同时支持 **Streamable HTTP** 与 **Legacy SSE** 双协议，点击顶部 MCP 胶囊右侧复制按钮即可一键复制客户端配置：
+- 默认仅绑定本机 `127.0.0.1`（默认端口 `18084`），应用启动时默认不开启监听（可在设置中按需勾选「启动时自动开启 MCP（保持只读）」）。
+- **支持局域网跨机访问**：当 AI Agent 运行在局域网其他机器（如 Linux / macOS 开发机、虚拟机或容器）时，可在右上角「设置」中将 MCP 监听范围切换为 **局域网 (`0.0.0.0`)** 或 **指定网卡 IP**。非本机监听模式会自动强制启用 32 位随机 Token 鉴权，支持 URL 参数 `?token=<token>`（及 `Authorization: Bearer <token>` 请求头），未授权访问将返回 `401` 并把来源 IP 记入审计时间线。
+- 同时支持 **Streamable HTTP** 与 **Legacy SSE** 双协议，点击顶部 MCP 胶囊右侧复制按钮即可一键复制客户端配置（局域网模式下自动填入探测到的本机局域网 IP 与 `?token=...` 参数）：
 
 ```json
 {
@@ -42,7 +43,21 @@
 ```
 
 <details>
-<summary>Legacy SSE 客户端配置（兼容旧版 MCP 客户端）</summary>
+<summary>局域网跨机连接 & Legacy SSE 客户端配置示例</summary>
+
+局域网 Streamable HTTP（从弹窗一键复制会自动填入本机局域网 IP 与随机 Token）：
+
+```json
+{
+  "mcpServers": {
+    "wxpilot": {
+      "url": "http://192.168.1.25:18084/mcp?token=<你的Token>"
+    }
+  }
+}
+```
+
+Legacy SSE（兼容旧版 MCP 客户端；局域网模式下同样在 URL 末尾附带 `?token=<你的Token>`）：
 
 ```json
 {
@@ -54,6 +69,9 @@
   }
 }
 ```
+
+> 局域网其他机器连接不通时，请在运行 WxPilot 的 Windows 主机上允许该入站端口通过防火墙（管理员 PowerShell）：
+> `New-NetFirewallRule -DisplayName "WxPilot MCP" -Direction Inbound -Protocol TCP -LocalPort 18084 -Action Allow`
 
 </details>
 

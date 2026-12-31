@@ -8,7 +8,9 @@ pub mod relay_check;
 pub mod state;
 pub mod window;
 
-use crate::config::{save_config, AppConfig};
+use crate::config::{
+    detect_lan_ips, generate_auth_token, parse_bind_ip, save_config, validate_auth_token, AppConfig,
+};
 use crate::hotkey::HotkeyGuard;
 use crate::mcp::{start_mcp_server, stop_mcp_server, take_snapshot_sync};
 use crate::relay_check::{check_relay_health, RelayHealthReport};
@@ -201,16 +203,40 @@ async fn cmd_check_relay(state: State<'_, ManagedState>) -> Result<RelayHealthRe
 }
 
 #[tauri::command]
+fn cmd_get_lan_ips() -> Vec<String> {
+    detect_lan_ips()
+}
+
+#[tauri::command]
+fn cmd_generate_token() -> String {
+    generate_auth_token()
+}
+
+#[tauri::command]
 fn cmd_update_config(
     state: State<'_, ManagedState>,
-    new_config: AppConfig,
+    mut new_config: AppConfig,
 ) -> Result<RuntimeStatus, String> {
+    let bind_ip = parse_bind_ip(&new_config.mcp_bind_host)?;
+    new_config.mcp_bind_host = bind_ip.to_string();
+    new_config.mcp_auth_token = new_config.mcp_auth_token.trim().to_string();
+
     if new_config.mcp_port < 1024 {
         return Err("MCP 端口建议设置在 1024–65535 之间".to_string());
     }
     if new_config.relay_port == 0 {
         return Err("Relay 端口不能为 0".to_string());
     }
+    if !bind_ip.is_loopback() {
+        if new_config.mcp_auth_token.is_empty() {
+            new_config.mcp_auth_token = generate_auth_token();
+        } else {
+            validate_auth_token(&new_config.mcp_auth_token)?;
+        }
+    } else if !new_config.mcp_auth_token.is_empty() {
+        validate_auth_token(&new_config.mcp_auth_token)?;
+    }
+
     save_config(&new_config)?;
     *state.app.config.write() = new_config;
     state.app.emit_state();
@@ -263,6 +289,8 @@ pub fn run() {
             cmd_get_audit_log,
             cmd_clear_audit_log,
             cmd_check_relay,
+            cmd_get_lan_ips,
+            cmd_generate_token,
             cmd_update_config,
         ])
         .run(tauri::generate_context!())

@@ -1,6 +1,6 @@
 [package]
 name = "wxpilot"
-version = "0.1.0"
+version = "0.1.1"
 description = "Lightweight Windows desktop MCP tool for PC WeChat Mini Program observation and interaction"
 authors = ["WxPilot Contributors"]
 edition = "2021"

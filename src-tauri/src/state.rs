@@ -1,4 +1,4 @@
-use crate::config::{load_config, AppConfig};
+use crate::config::{is_loopback_host, load_config, AppConfig};
 use crate::window::WindowInfo;
 use chrono::Local;
 use parking_lot::{Mutex, RwLock};
@@ -95,7 +95,9 @@ pub struct RuntimeStatus {
     pub emergency_stopped: bool,
     pub active_hotkey: String,
     pub mcp_running: bool,
+    pub mcp_bind_host: String,
     pub mcp_port: u16,
+    pub mcp_auth_required: bool,
     pub last_snapshot_at: Option<String>,
     pub config: AppConfig,
 }
@@ -109,6 +111,7 @@ pub struct AppState {
     pub emergency_stopped: AtomicBool,
     pub active_hotkey: RwLock<String>,
     pub mcp_running: AtomicBool,
+    pub mcp_active_bind: RwLock<Option<(String, u16, bool)>>,
     pub mcp_shutdown: Mutex<Option<oneshot::Sender<()>>>,
     pub last_snapshot: RwLock<Option<SnapshotData>>,
     pub last_click: RwLock<Option<ClickMarker>>,
@@ -131,6 +134,7 @@ impl AppState {
             emergency_stopped: AtomicBool::new(false),
             active_hotkey: RwLock::new("未注册".to_string()),
             mcp_running: AtomicBool::new(false),
+            mcp_active_bind: RwLock::new(None),
             mcp_shutdown: Mutex::new(None),
             last_snapshot: RwLock::new(None),
             last_click: RwLock::new(None),
@@ -254,6 +258,26 @@ impl AppState {
             .as_ref()
             .map(|s| s.captured_at.clone());
 
+        let mcp_running = self.mcp_running.load(Ordering::SeqCst);
+        let (mcp_bind_host, mcp_port, mcp_auth_required) =
+            if mcp_running {
+                if let Some((h, p, auth)) = self.mcp_active_bind.read().clone() {
+                    (h, p, auth)
+                } else {
+                    (
+                        cfg.mcp_bind_host.clone(),
+                        cfg.mcp_port,
+                        !is_loopback_host(&cfg.mcp_bind_host),
+                    )
+                }
+            } else {
+                (
+                    cfg.mcp_bind_host.clone(),
+                    cfg.mcp_port,
+                    !is_loopback_host(&cfg.mcp_bind_host),
+                )
+            };
+
         RuntimeStatus {
             locked_hwnd: locked,
             locked_window,
@@ -262,8 +286,10 @@ impl AppState {
             allow_control: self.is_control_allowed(),
             emergency_stopped: self.is_emergency_stopped(),
             active_hotkey: self.active_hotkey.read().clone(),
-            mcp_running: self.mcp_running.load(Ordering::SeqCst),
-            mcp_port: cfg.mcp_port,
+            mcp_running,
+            mcp_bind_host,
+            mcp_port,
+            mcp_auth_required,
             last_snapshot_at,
             config: cfg,
         }
