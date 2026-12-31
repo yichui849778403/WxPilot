@@ -95,7 +95,7 @@ WxPilot 与本地抓包工具 **Relay** 零代码耦合，运行时可按以下�
 
 ## 本地开发与构建
 
-前置环境：Windows 10 / 11（已安装 WebView2 Runtime 与简体中文 OCR 语言包）、Rust 1.85+、Node 22+、pnpm 10+。
+前置环境：Windows 10 / 11（已安装 WebView2 Runtime 与简体中文 OCR 语言包）、Rust 1.85+、Node 22+、pnpm 11+。
 
 ```bash
 # 安装前端依赖
