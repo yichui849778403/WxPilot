@@ -3,7 +3,6 @@ import type {
   AppConfig,
   AuditEntry,
   ClickMarker,
-  RelayHealthReport,
   RuntimeStatus,
   SnapshotData,
   WindowInfo,
@@ -28,7 +27,6 @@ export const api = {
   getLastClick: () => invoke<ClickMarker | null>("cmd_get_last_click"),
   getAuditLog: () => invoke<AuditEntry[]>("cmd_get_audit_log"),
   clearAuditLog: () => invoke<void>("cmd_clear_audit_log"),
-  checkRelay: () => invoke<RelayHealthReport>("cmd_check_relay"),
   getLanIps: () => invoke<string[]>("cmd_get_lan_ips"),
   generateToken: () => invoke<string>("cmd_generate_token"),
   updateConfig: (newConfig: AppConfig) =>

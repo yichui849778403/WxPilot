@@ -4,7 +4,6 @@ pub mod hotkey;
 pub mod input;
 pub mod mcp;
 pub mod ocr;
-pub mod relay_check;
 pub mod state;
 pub mod window;
 
@@ -13,7 +12,6 @@ use crate::config::{
 };
 use crate::hotkey::HotkeyGuard;
 use crate::mcp::{start_mcp_server, stop_mcp_server, take_snapshot_sync};
-use crate::relay_check::{check_relay_health, RelayHealthReport};
 use crate::state::{AppState, AuditEntry, ClickMarker, RuntimeStatus, SnapshotData};
 use crate::window::{list_windows, validate_locked_window, WindowInfo};
 use std::sync::Arc;
@@ -195,14 +193,6 @@ fn cmd_clear_audit_log(state: State<'_, ManagedState>) {
 }
 
 #[tauri::command]
-async fn cmd_check_relay(state: State<'_, ManagedState>) -> Result<RelayHealthReport, String> {
-    let port = state.app.config.read().relay_port;
-    tokio::task::spawn_blocking(move || check_relay_health(port))
-        .await
-        .map_err(|e| format!("Relay 体检任务异常: {e}"))
-}
-
-#[tauri::command]
 fn cmd_get_lan_ips() -> Vec<String> {
     detect_lan_ips()
 }
@@ -223,9 +213,6 @@ fn cmd_update_config(
 
     if new_config.mcp_port < 1024 {
         return Err("MCP 端口建议设置在 1024–65535 之间".to_string());
-    }
-    if new_config.relay_port == 0 {
-        return Err("Relay 端口不能为 0".to_string());
     }
     if !bind_ip.is_loopback() {
         if new_config.mcp_auth_token.is_empty() {
@@ -288,7 +275,6 @@ pub fn run() {
             cmd_get_last_click,
             cmd_get_audit_log,
             cmd_clear_audit_log,
-            cmd_check_relay,
             cmd_get_lan_ips,
             cmd_generate_token,
             cmd_update_config,

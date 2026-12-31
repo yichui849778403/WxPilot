@@ -2,7 +2,6 @@ export interface AppConfig {
   mcp_bind_host: string;
   mcp_port: number;
   mcp_auth_token: string;
-  relay_port: number;
   restore_cursor: boolean;
   show_all_windows: boolean;
   auto_start_mcp: boolean;
@@ -91,16 +90,4 @@ export interface RuntimeStatus {
   mcp_auth_required: boolean;
   last_snapshot_at: string | null;
   config: AppConfig;
-}
-
-export interface RelayHealthReport {
-  relay_port: number;
-  proxy_reachable: boolean;
-  proxy_latency_ms: number | null;
-  system_proxy_enabled: boolean;
-  system_proxy_server: string;
-  system_proxy_points_to_relay: boolean;
-  relay_ca_installed: boolean;
-  matched_ca_names: string[];
-  overall_ready: boolean;
 }

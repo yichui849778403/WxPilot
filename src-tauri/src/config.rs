@@ -12,7 +12,6 @@ pub struct AppConfig {
     pub mcp_bind_host: String,
     pub mcp_port: u16,
     pub mcp_auth_token: String,
-    pub relay_port: u16,
     pub restore_cursor: bool,
     pub show_all_windows: bool,
     pub auto_start_mcp: bool,
@@ -25,7 +24,6 @@ impl Default for AppConfig {
             mcp_bind_host: DEFAULT_BIND_HOST.to_string(),
             mcp_port: 18084,
             mcp_auth_token: String::new(),
-            relay_port: 8083,
             restore_cursor: true,
             show_all_windows: false,
             auto_start_mcp: false,
@@ -189,7 +187,6 @@ mod tests {
         assert_eq!(cfg.mcp_bind_host, "127.0.0.1");
         assert_eq!(cfg.mcp_port, 18084);
         assert!(cfg.mcp_auth_token.is_empty());
-        assert_eq!(cfg.relay_port, 8083);
         assert!(cfg.restore_cursor);
         assert!(!cfg.show_all_windows);
         assert!(!cfg.auto_start_mcp);
@@ -197,12 +194,12 @@ mod tests {
     }
 
     #[test]
-    fn partial_json_uses_defaults() {
-        let cfg: AppConfig = serde_json::from_str(r#"{"mcp_port": 19000}"#).unwrap();
+    fn partial_and_legacy_json_uses_defaults() {
+        let cfg: AppConfig =
+            serde_json::from_str(r#"{"mcp_port": 19000, "unknown_legacy_field": 123}"#).unwrap();
         assert_eq!(cfg.mcp_bind_host, "127.0.0.1");
         assert_eq!(cfg.mcp_port, 19000);
         assert!(cfg.mcp_auth_token.is_empty());
-        assert_eq!(cfg.relay_port, 8083);
         assert!(cfg.restore_cursor);
     }
 

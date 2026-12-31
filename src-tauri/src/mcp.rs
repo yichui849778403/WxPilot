@@ -1858,12 +1858,5 @@ mod tests {
                 item["norm"]
             );
         }
-
-        // 3. Relay health check
-        let relay = crate::relay_check::check_relay_health(8083);
-        println!(
-            "relay_check: reachable={} sys_proxy_enabled={} ca_installed={}",
-            relay.proxy_reachable, relay.system_proxy_enabled, relay.relay_ca_installed
-        );
     }
 }

@@ -6,7 +6,6 @@ import type {
   AppConfig,
   AuditEntry,
   ClickMarker,
-  RelayHealthReport,
   RuntimeStatus,
   SnapshotData,
   WindowInfo,
@@ -34,7 +33,6 @@ const DEFAULT_STATUS: RuntimeStatus = {
     mcp_bind_host: "127.0.0.1",
     mcp_port: 18084,
     mcp_auth_token: "",
-    relay_port: 8083,
     restore_cursor: true,
     show_all_windows: false,
     auto_start_mcp: false,
@@ -53,9 +51,6 @@ export const App: React.FC = () => {
   const [auditEntries, setAuditEntries] = useState<AuditEntry[]>([]);
   const [selectedAudit, setSelectedAudit] = useState<AuditEntry | null>(null);
   const [capturing, setCapturing] = useState(false);
-
-  const [relayHealth, setRelayHealth] = useState<RelayHealthReport | null>(null);
-  const [checkingRelay, setCheckingRelay] = useState(false);
 
   const [mcpModalOpen, setMcpModalOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -108,18 +103,6 @@ export const App: React.FC = () => {
     }
   }, [showToast]);
 
-  const refreshRelay = useCallback(async () => {
-    setCheckingRelay(true);
-    try {
-      const report = await api.checkRelay();
-      setRelayHealth(report);
-    } catch {
-      // Ignore transient diagnostic errors
-    } finally {
-      setCheckingRelay(false);
-    }
-  }, []);
-
   const refreshLanIps = useCallback(async () => {
     try {
       const ips = await api.getLanIps();
@@ -147,7 +130,6 @@ export const App: React.FC = () => {
         if (click) setLastClick(click);
         setAuditEntries(log);
         await refreshWindows(st.config.show_all_windows);
-        refreshRelay();
         refreshLanIps();
       } catch (err) {
         if (mounted) showToast(`初始化失败: ${String(err)}`, "error");
@@ -180,7 +162,7 @@ export const App: React.FC = () => {
       mounted = false;
       unsubs.forEach((p) => p.then((fn) => fn()));
     };
-  }, [refreshLanIps, refreshRelay, refreshWindows, showToast]);
+  }, [refreshLanIps, refreshWindows, showToast]);
 
   // Split-pane drag listeners
   useEffect(() => {
@@ -321,7 +303,6 @@ export const App: React.FC = () => {
   const handleSaveConfig = async (next: AppConfig) => {
     try {
       const showAllChanged = next.show_all_windows !== status.config.show_all_windows;
-      const relayPortChanged = next.relay_port !== status.config.relay_port;
       const listenChanged =
         next.mcp_bind_host !== status.config.mcp_bind_host ||
         next.mcp_port !== status.config.mcp_port;
@@ -334,9 +315,6 @@ export const App: React.FC = () => {
       }
       if (showAllChanged) {
         refreshWindows(next.show_all_windows);
-      }
-      if (relayPortChanged) {
-        refreshRelay();
       }
     } catch (err) {
       showToast(String(err), "error");
@@ -370,8 +348,6 @@ export const App: React.FC = () => {
         windows={windows}
         selectedHwnd={selectedHwnd}
         loadingWindows={loadingWindows}
-        relayHealth={relayHealth}
-        checkingRelay={checkingRelay}
         onSelectHwnd={setSelectedHwnd}
         onRefreshWindows={() => refreshWindows(status.config.show_all_windows)}
         onToggleLock={handleToggleLock}
@@ -383,7 +359,6 @@ export const App: React.FC = () => {
         onToggleControl={handleToggleControl}
         onTriggerEmergency={handleTriggerEmergency}
         onClearEmergency={handleClearEmergency}
-        onCheckRelay={refreshRelay}
         onCycleTheme={handleCycleTheme}
         onOpenSettings={() => {
           void refreshLanIps();

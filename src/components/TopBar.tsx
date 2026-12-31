@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from "react";
+import React from "react";
 import {
   RefreshCw,
   Lock,
@@ -11,20 +11,14 @@ import {
   Moon,
   Monitor,
   Settings,
-  CheckCircle2,
-  XCircle,
-  AlertTriangle,
-  Radio,
 } from "lucide-react";
-import type { RelayHealthReport, RuntimeStatus, WindowInfo } from "../types";
+import type { RuntimeStatus, WindowInfo } from "../types";
 
 interface TopBarProps {
   status: RuntimeStatus;
   windows: WindowInfo[];
   selectedHwnd: number | null;
   loadingWindows: boolean;
-  relayHealth: RelayHealthReport | null;
-  checkingRelay: boolean;
   onSelectHwnd: (hwnd: number | null) => void;
   onRefreshWindows: () => void;
   onToggleLock: () => void;
@@ -33,7 +27,6 @@ interface TopBarProps {
   onToggleControl: () => void;
   onTriggerEmergency: () => void;
   onClearEmergency: () => void;
-  onCheckRelay: () => void;
   onCycleTheme: () => void;
   onOpenSettings: () => void;
 }
@@ -43,8 +36,6 @@ export const TopBar: React.FC<TopBarProps> = ({
   windows,
   selectedHwnd,
   loadingWindows,
-  relayHealth,
-  checkingRelay,
   onSelectHwnd,
   onRefreshWindows,
   onToggleLock,
@@ -53,35 +44,11 @@ export const TopBar: React.FC<TopBarProps> = ({
   onToggleControl,
   onTriggerEmergency,
   onClearEmergency,
-  onCheckRelay,
   onCycleTheme,
   onOpenSettings,
 }) => {
-  const [relayOpen, setRelayOpen] = useState(false);
-  const relayRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const onDocClick = (e: MouseEvent) => {
-      if (relayRef.current && !relayRef.current.contains(e.target as Node)) {
-        setRelayOpen(false);
-      }
-    };
-    if (relayOpen) {
-      document.addEventListener("mousedown", onDocClick);
-    }
-    return () => document.removeEventListener("mousedown", onDocClick);
-  }, [relayOpen]);
-
   const isLocked = status.locked_hwnd !== null;
   const theme = status.config.theme;
-
-  const relayDotClass = !relayHealth
-    ? "bg-zinc-400"
-    : relayHealth.overall_ready
-      ? "bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.75)]"
-      : relayHealth.proxy_reachable || relayHealth.relay_ca_installed
-        ? "bg-amber-500 shadow-[0_0_6px_rgba(245,158,11,0.7)]"
-        : "bg-zinc-400 dark:bg-zinc-500";
 
   return (
     <header className="relative z-30 flex h-12 shrink-0 items-center justify-between gap-2 border-b border-zinc-200 bg-white px-3 dark:border-zinc-800 dark:bg-zinc-900">
@@ -254,7 +221,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         </button>
       </div>
 
-      {/* Right: Emergency Stop, Relay Health, Theme, Settings */}
+      {/* Right: Emergency Stop, Theme, Settings */}
       <div className="flex shrink-0 items-center gap-1.5">
         {status.emergency_stopped ? (
           <button
@@ -277,104 +244,6 @@ export const TopBar: React.FC<TopBarProps> = ({
             <span>急停 ({status.active_hotkey})</span>
           </button>
         )}
-
-        {/* Relay Health Lamp + Popover */}
-        <div className="relative" ref={relayRef}>
-          <button
-            type="button"
-            onClick={() => {
-              const next = !relayOpen;
-              setRelayOpen(next);
-              if (next) onCheckRelay();
-            }}
-            title="Relay 抓包联动体检（只读检测）"
-            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-zinc-200 bg-white px-2 text-xs text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
-          >
-            <span className={`h-2 w-2 rounded-full ${relayDotClass}`} />
-            <Radio className="h-3.5 w-3.5 opacity-70" />
-          </button>
-
-          {relayOpen && (
-            <div className="absolute right-0 top-10 z-50 w-80 rounded-lg border border-zinc-200 bg-white p-3.5 shadow-xl dark:border-zinc-700 dark:bg-zinc-900">
-              <div className="mb-2.5 flex items-center justify-between">
-                <span className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-                  Relay 联动体检
-                </span>
-                <button
-                  type="button"
-                  onClick={onCheckRelay}
-                  disabled={checkingRelay}
-                  className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
-                >
-                  <RefreshCw className={`h-3 w-3 ${checkingRelay ? "animate-spin" : ""}`} />
-                  <span>刷新</span>
-                </button>
-              </div>
-
-              {!relayHealth ? (
-                <div className="py-4 text-center text-xs text-zinc-400">检测中…</div>
-              ) : (
-                <div className="space-y-2.5 text-xs">
-                  <div className="flex items-start gap-2 rounded-md bg-zinc-50 p-2 dark:bg-zinc-800/70">
-                    {relayHealth.proxy_reachable ? (
-                      <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" />
-                    ) : (
-                      <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <div className="font-medium text-zinc-800 dark:text-zinc-100">
-                        代理端口 127.0.0.1:{relayHealth.relay_port}
-                      </div>
-                      <div className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
-                        {relayHealth.proxy_reachable
-                          ? `在线可达 (${relayHealth.proxy_latency_ms ?? 0} ms)`
-                          : "未检测到监听（如需联调抓包，请先启动 Relay）"}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-start gap-2 rounded-md bg-zinc-50 p-2 dark:bg-zinc-800/70">
-                    {relayHealth.system_proxy_points_to_relay ? (
-                      <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" />
-                    ) : relayHealth.system_proxy_enabled ? (
-                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" />
-                    ) : (
-                      <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <div className="font-medium text-zinc-800 dark:text-zinc-100">
-                        Windows 系统代理
-                      </div>
-                      <div className="mt-0.5 break-all font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
-                        {relayHealth.system_proxy_enabled
-                          ? relayHealth.system_proxy_server || "(已开启，未填地址)"
-                          : "未开启（若使用 Proxifier 仅代理 WeChatAppEx.exe 可忽略）"}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-start gap-2 rounded-md bg-zinc-50 p-2 dark:bg-zinc-800/70">
-                    {relayHealth.relay_ca_installed ? (
-                      <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" />
-                    ) : (
-                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" />
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <div className="font-medium text-zinc-800 dark:text-zinc-100">
-                        用户根证书库 (CurrentUser\Root)
-                      </div>
-                      <div className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
-                        {relayHealth.relay_ca_installed
-                          ? `已信任：${relayHealth.matched_ca_names.join(", ")}`
-                          : "未检测到含 Relay 字样的根证书"}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
 
         <button
           type="button"

@@ -44,7 +44,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [authToken, setAuthToken] = useState(config.mcp_auth_token);
   const [copiedToken, setCopiedToken] = useState(false);
   const [mcpPort, setMcpPort] = useState(String(config.mcp_port));
-  const [relayPort, setRelayPort] = useState(String(config.relay_port));
   const [restoreCursor, setRestoreCursor] = useState(config.restore_cursor);
   const [showAllWindows, setShowAllWindows] = useState(config.show_all_windows);
   const [autoStartMcp, setAutoStartMcp] = useState(config.auto_start_mcp);
@@ -58,7 +57,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setAuthToken(config.mcp_auth_token);
       setCopiedToken(false);
       setMcpPort(String(config.mcp_port));
-      setRelayPort(String(config.relay_port));
       setRestoreCursor(config.restore_cursor);
       setShowAllWindows(config.show_all_windows);
       setAutoStartMcp(config.auto_start_mcp);
@@ -136,17 +134,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const mp = Number(mcpPort);
-    const rp = Number(relayPort);
     if (!effectiveBindHost) {
       setError("请输入有效的网卡 IP 地址");
       return;
     }
     if (!Number.isInteger(mp) || mp < 1024 || mp > 65535) {
       setError("MCP 端口需为 1024–65535 之间的整数");
-      return;
-    }
-    if (!Number.isInteger(rp) || rp < 1 || rp > 65535) {
-      setError("Relay 体检端口需为 1–65535 之间的整数");
       return;
     }
     const cleanTok = authToken.trim();
@@ -166,7 +159,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       mcp_bind_host: effectiveBindHost,
       mcp_port: mp,
       mcp_auth_token: cleanTok,
-      relay_port: rp,
       restore_cursor: restoreCursor,
       show_all_windows: showAllWindows,
       auto_start_mcp: autoStartMcp,
@@ -305,31 +297,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             )}
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <label className="block">
-              <span className="text-zinc-600 dark:text-zinc-300">MCP 监听端口</span>
-              <input
-                type="number"
-                value={mcpPort}
-                onChange={(e) => setMcpPort(e.target.value)}
-                min={1024}
-                max={65535}
-                className="mt-1 h-8 w-full rounded-md border border-zinc-200 bg-zinc-50 px-2.5 font-mono text-zinc-900 outline-none focus:border-violet-500 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
-              />
-            </label>
-
-            <label className="block">
-              <span className="text-zinc-600 dark:text-zinc-300">Relay 体检端口</span>
-              <input
-                type="number"
-                value={relayPort}
-                onChange={(e) => setRelayPort(e.target.value)}
-                min={1}
-                max={65535}
-                className="mt-1 h-8 w-full rounded-md border border-zinc-200 bg-zinc-50 px-2.5 font-mono text-zinc-900 outline-none focus:border-violet-500 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
-              />
-            </label>
-          </div>
+          <label className="flex items-center justify-between gap-3 rounded-lg border border-zinc-200 px-3 py-2 dark:border-zinc-800">
+            <div>
+              <div className="font-medium text-zinc-800 dark:text-zinc-100">
+                MCP 监听端口
+              </div>
+              <div className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                默认 18084，范围 1024–65535
+              </div>
+            </div>
+            <input
+              type="number"
+              value={mcpPort}
+              onChange={(e) => setMcpPort(e.target.value)}
+              min={1024}
+              max={65535}
+              className="h-8 w-28 shrink-0 rounded-md border border-zinc-200 bg-zinc-50 px-2.5 text-right font-mono text-zinc-900 outline-none focus:border-violet-500 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
+            />
+          </label>
 
           {mcpRunning && listenChanged && (
             <p className="text-[11px] text-amber-600 dark:text-amber-400">
