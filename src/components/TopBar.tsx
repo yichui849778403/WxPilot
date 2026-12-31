@@ -180,7 +180,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             type="button"
             onClick={onToggleMcp}
-            className={`inline-flex h-7 items-center gap-1.5 px-3 text-xs font-medium transition ${
+            className={`inline-flex h-7 items-center gap-1.5 whitespace-nowrap px-3 text-xs font-medium transition ${
               status.mcp_running
                 ? "bg-gradient-to-r from-emerald-500/15 to-violet-500/15 text-emerald-700 hover:from-emerald-500/25 hover:to-violet-500/25 dark:text-emerald-300"
                 : "text-zinc-700 hover:bg-zinc-200/70 dark:text-zinc-200 dark:hover:bg-zinc-700"

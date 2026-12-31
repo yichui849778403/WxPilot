@@ -183,7 +183,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       onMouseDown={onClose}
     >
       <div
-        className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-xl border border-zinc-200 bg-white p-4 shadow-2xl dark:border-zinc-700 dark:bg-zinc-900"
+        className="max-h-[90vh] w-full max-w-[500px] overflow-y-auto rounded-xl border border-zinc-200 bg-white p-5 shadow-2xl dark:border-zinc-700 dark:bg-zinc-900"
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
@@ -217,7 +217,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   key={key}
                   type="button"
                   onClick={() => handleSelectMode(key)}
-                  className={`rounded-md px-1.5 py-1.5 text-[11px] font-medium transition ${
+                  className={`whitespace-nowrap rounded-md px-2 py-1.5 text-[11px] font-medium transition ${
                     bindMode === key
                       ? "bg-white text-zinc-900 shadow-xs dark:bg-zinc-700 dark:text-white"
                       : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400"
@@ -229,32 +229,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
 
             {bindMode === "custom" && (
-              <div className="space-y-1.5">
+              <div className="flex items-center gap-2">
                 <input
                   type="text"
                   value={customHost}
                   onChange={(e) => setCustomHost(e.target.value)}
                   placeholder="例如 192.168.1.25 或 Tailscale IP"
-                  className="h-8 w-full rounded-md border border-zinc-200 bg-zinc-50 px-2.5 font-mono text-zinc-900 outline-none focus:border-violet-500 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
+                  className="h-8 min-w-0 flex-1 rounded-md border border-zinc-200 bg-zinc-50 px-2.5 font-mono text-zinc-900 outline-none focus:border-violet-500 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
                 />
                 {lanIps.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1">
-                    <span className="text-[11px] text-zinc-400">本机网卡：</span>
-                    {lanIps.map((ip) => (
-                      <button
-                        key={ip}
-                        type="button"
-                        onClick={() => setCustomHost(ip)}
-                        className={`rounded border px-1.5 py-0.5 font-mono text-[11px] transition ${
-                          customHost.trim() === ip
-                            ? "border-violet-500 bg-violet-500/15 text-violet-700 dark:text-violet-300"
-                            : "border-zinc-200 bg-zinc-50 text-zinc-600 hover:border-zinc-300 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
-                        }`}
-                      >
+                  <select
+                    value={lanIps.includes(customHost.trim()) ? customHost.trim() : ""}
+                    onChange={(e) => {
+                      if (e.target.value) setCustomHost(e.target.value);
+                    }}
+                    title="从本机网卡快速选择"
+                    className="h-8 shrink-0 rounded-md border border-zinc-200 bg-white px-2 font-mono text-[11px] text-zinc-700 outline-none focus:border-violet-500 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
+                  >
+                    <option value="">选择网卡 IP…</option>
+                    {lanIps.map((ip, idx) => (
+                      <option key={ip} value={ip}>
                         {ip}
-                      </button>
+                        {idx === 0 ? "（推荐）" : ""}
+                      </option>
                     ))}
-                  </div>
+                  </select>
                 )}
               </div>
             )}
@@ -395,17 +394,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <span className="text-[11px] text-zinc-400">
               仅持久化 %APPDATA%\WxPilot\config.json
             </span>
-            <div className="flex gap-2">
+            <div className="flex shrink-0 gap-2">
               <button
                 type="button"
                 onClick={onClose}
-                className="inline-flex h-8 items-center rounded-md border border-zinc-200 px-3 text-xs text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                className="inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-md border border-zinc-200 px-3 text-xs text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
               >
                 取消
               </button>
               <button
                 type="submit"
-                className="inline-flex h-8 items-center rounded-md bg-zinc-900 px-3.5 text-xs font-medium text-white hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
+                className="inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-md bg-zinc-900 px-3.5 text-xs font-medium text-white hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
               >
                 保存
               </button>
